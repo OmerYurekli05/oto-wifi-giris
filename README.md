@@ -1,6 +1,6 @@
 # Oto WiFi Giriş (Ubuntu)
 
-Yurt (**GSBWIFI**) ve okul (**CU-WiFi**, Çukurova Üniversitesi) ağlarına otomatik bağlanan, giriş sayfasını kendisi dolduran ve bağlantı koptuğunda yeniden bağlanan küçük bir Linux aracı. Masaüstüne **Oto WiFi Bağlan** ve **Oto WiFi Durdur** simgelerini ekler.
+Yurt (**GSBWIFI**) ve okul (**CU-WiFi**, Çukurova Üniversitesi) ağlarına otomatik bağlanan, giriş sayfasını kendisi dolduran ve bağlantı koptuğunda yeniden bağlanan küçük bir Linux aracı. Masaüstüne **Oto WiFi Bağlan**, **Oto WiFi Durdur** ve **GSB Kota** simgelerini ekler.
 
 Yurt için Windows sürümü ayrı bir depoda: [gsb-wifi-otomatik](https://github.com/OmerYurekli05/gsb-wifi-otomatik)
 
@@ -29,6 +29,13 @@ GSB aynı anda yalnızca bir cihaza izin verir. Giriş bu sayfaya düşerse scri
 
 Telefonlar her ağa rastgele bir MAC adresiyle bağlanır. Bu yüzden tabloda gördüğün `c2-…`, `da-…` gibi adresler genelde telefonundur.
 
+### Yurtta kalan kota
+Masaüstündeki **GSB Kota** simgesi (ya da `~/.local/bin/oto-wifi.sh kota`) kalan kotanı gösterir, ör. *Kalan 31,2 / 32 GB (bitiş 31.12.2026)*. Sosyal medya gibi ek paketler de listelenir.
+
+- Script çalışırken kota 10 dakikada bir okunur. Ana kota 2 GB'ın altına inince bir kez uyarı gelir (`oto-wifi.sh` içindeki `LOW_QUOTA_GB`, 0 = kapalı).
+- Kota yalnızca **okunur**: açık portal oturumu kullanılır, kota için giriş yapılmaz ve oturum kapatılmaz, yani bağlantın kopmaz.
+- Şu an okunamıyorsa (ör. okuldasın ya da portala bu script giriş yapmadı) son kayıt, okunma zamanıyla gösterilir.
+
 ## Gizlilik: hiçbir veri toplanmaz
 - **Kullanıcı adların ve şifrelerin yalnızca senin bilgisayarında**, `~/.config/oto-wifi/` klasöründe durur (`gsb` ve `cu` dosyaları). Bu dosyaları yalnızca senin kullanıcın okuyabilir (izin `600`). Dosyalar şifreli değildir, bilgisayarını başkalarıyla aynı kullanıcı hesabından paylaşıyorsan bunu göz önünde bulundur.
 - Script **yalnızca şu adreslere** bağlanır:
@@ -38,6 +45,7 @@ Telefonlar her ağa rastgele bir MAC adresiyle bağlanır. Bu yüzden tabloda g�
 - **Sahte ağa karşı koruma:** Şifreler yalnızca HTTPS ile ve **sertifika doğrulamasıyla** gönderilir. Biri "GSBWIFI" ya da "CU-WiFi" adında sahte bir ağ kurup seni başka bir siteye yönlendirirse sertifika tutmaz ve bilgiler gönderilmez. Her ağın şifresi yalnızca kendi portalına gider.
 - Şifreler `curl`'e komut satırından değil stdin üzerinden verilir, bu yüzden `ps` gibi araçlarda görünmez.
 - Günlük dosyasına (`$XDG_RUNTIME_DIR/oto-wifi.log`) şifre ve kullanıcı adı **yazılmaz**. Bu dosya bilgisayar kapanınca silinir.
+- Kota için yalnızca paket bilgileri `~/.local/state/oto-wifi/kota.json` dosyasına kaydedilir. Portal sayfasındaki adın ya da TC'n okunmaz ve kaydedilmez.
 - Telemetri, analitik ya da otomatik güncelleme **yok**. Kod düz Bash'tir, her satırını okuyabilirsin.
 
 ## Kurulum
@@ -60,7 +68,8 @@ Ağlara en az bir kez elle bağlanmış olman gerekir, böylece NetworkManager'd
 | `./install.sh` | Scripti `~/.local/bin`'e kurar, eksik giriş bilgilerini sorar, masaüstüne ve uygulama menüsüne simgeleri ekler. Eski `gsb-wifi` kurulumunu bulursa kaldırır ve bilgilerini taşır. |
 | `./install.sh --kimlik-degistir gsb` | Yurt (GSB) bilgilerini yeniden sorar. |
 | `./install.sh --kimlik-degistir cu` | Okul (CU) bilgilerini yeniden sorar. |
-| `./install.sh --kaldir` | Her şeyi kaldırır, giriş bilgilerini de siler. |
+| `./install.sh --kaldir` | Her şeyi kaldırır, giriş bilgilerini ve kota kaydını da siler. |
+| `oto-wifi.sh kota` | Kalan GSB kotasını gösterir (masaüstündeki **GSB Kota** simgesiyle aynı). |
 | `oto-wifi.sh stop` | Çalışan scripti durdurur (masaüstündeki **Durdur** simgesiyle aynı). |
 
 ## Başka bir ağ eklemek

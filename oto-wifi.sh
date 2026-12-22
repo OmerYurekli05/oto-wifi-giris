@@ -3,6 +3,7 @@
 # giriş sayfasını doldurur, bağlantı koparsa yeniden bağlanır.
 #   oto-wifi.sh        -> başlat (zaten çalışıyorsa bir şey yapmaz)
 #   oto-wifi.sh stop   -> durdur
+#   oto-wifi.sh kota   -> yurtta kalan GSB kotasını göster
 
 CONF_DIR="$HOME/.config/oto-wifi"           # gsb ve cu dosyaları: kullanıcı adı ve şifre
 PROTO="=https"                               # portallara yalnızca HTTPS
@@ -14,6 +15,9 @@ LOCK="$RUN_DIR/oto-wifi.lock"
 LOG="$RUN_DIR/oto-wifi.log"
 COOKIES="$RUN_DIR/oto-wifi.cookies"
 MAXPAGE="$RUN_DIR/oto-wifi-maxcihaz.html"
+QUOTA_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/oto-wifi/kota.json"
+QUOTA_EVERY=600                              # kaç saniyede bir kota okunsun
+LOW_QUOTA_GB=2                               # ana kota bunun altına inince bir kez uyar (0 = kapalı)
 
 # Bilinen ağlar: SSID -> profil. Bağlı değilken bu sırayla aranır.
 declare -A PROFILE=([GSBWIFI]=gsb [CU-WiFi]=cu)
@@ -163,6 +167,127 @@ handle_max_devices() {
     return 1
 }
 
+# ---------------------------------------------------------------- GSB kota
+QUOTA_LAST=0
+QUOTA_WARNED=0
+
+# quota_py kaydet <dosya>  : stdin'deki portal sayfasından paketleri okuyup kaydeder
+#                            (dönüş: 0 = tamam, 3 = giriş yapılmamış, 4 = kota bulunamadı)
+# quota_py ozet <dosya>    : "Kalan 31,2 / 32 GB (bitiş 31.12.2026)"
+# quota_py ayrinti <dosya> : bütün paketler ve okunma zamanı
+# quota_py az <dosya> <GB> : ana kota sınırın altındaysa 0 döner
+# Sayfadaki ad/TC gibi bilgiler okunmaz, kaydedilmez.
+quota_py() {
+    python3 -I -c '
+import datetime, html, json, os, re, sys
+mode, path = sys.argv[1], sys.argv[2]
+
+def number(s):  # "1.234,5" / "1,234.5" / "5112.47" / "5120,0"
+    t = re.sub(r"[^\d.,-]", "", s)
+    dot, comma = t.rfind("."), t.rfind(",")
+    if dot >= 0 and comma >= 0:
+        t = t.replace(".", "").replace(",", ".") if comma > dot else t.replace(",", "")
+    elif comma >= 0:
+        t = t.replace(",", "" if re.fullmatch(r"-?\d{1,3}(,\d{3})+", t) else ".")
+    elif re.fullmatch(r"-?\d{1,3}(\.\d{3}){2,}", t):
+        t = t.replace(".", "")
+    try: return float(t)
+    except ValueError: return None
+
+def packages(page):
+    page = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", page)
+    cells = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", c)).split())
+             for c in re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", page)]
+    out, cur = [], None
+    for i, cell in enumerate(cells):
+        label = re.sub(r"\s*:\s*$", "", cell)
+        val = cells[i + 1] if i + 1 < len(cells) else ""
+        def is_(rx): return re.fullmatch(rx, label, re.I)
+        if is_(r"package\s*type|paket\s*tipi"):
+            cur = {"tip": val, "toplam_mb": None, "kalan_mb": None, "bitis": ""}
+            out.append(cur)
+        elif cur is None: continue
+        elif is_(r"(total\s*quota|toplam\s*kota)(\s*\(mb\))?"): cur["toplam_mb"] = number(val)
+        elif is_(r"((total\s*)?remaining\s*quota|(toplam\s*)?kalan\s*kota)(\s*\(mb\))?"): cur["kalan_mb"] = number(val)
+        elif is_(r"expiration\s*date|end\s*date|sona\s*erme\s*tarihi|biti[sş]\s*tarihi"): cur["bitis"] = val
+    return [p for p in out if p["toplam_mb"] is not None and p["kalan_mb"] is not None]
+
+def main_package(ps):
+    for p in ps:
+        if re.fullmatch(r"total|toplam|genel|genel\s*kota|ana\s*paket", p["tip"], re.I): return p
+    return max(ps, key=lambda p: p["toplam_mb"])
+
+def gb(mb): return ("%.1f" % (mb / 1024)).replace(".0", "").replace(".", ",")
+def text(p):
+    end = " (bitiş %s)" % p["bitis"] if p["bitis"] else ""
+    return "Kalan %s / %s GB%s" % (gb(p["kalan_mb"]), gb(p["toplam_mb"]), end)
+
+if mode == "kaydet":
+    page = sys.stdin.buffer.read().decode("utf-8", "replace")
+    if not re.search(r"id\s*=\s*[\"\x27](mainPanel:kota|servisUpdateForm)[\"\x27]", page): sys.exit(3)
+    ps = packages(page)
+    if not ps: sys.exit(4)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = "%s.%d" % (path, os.getpid())
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump({"zaman": datetime.datetime.now().strftime("%d.%m.%Y %H:%M"), "paketler": ps}, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    sys.exit(0)
+
+try:
+    with open(path, encoding="utf-8") as f: d = json.load(f)
+    m = main_package(d["paketler"])
+except (OSError, ValueError, KeyError): sys.exit(1)
+sys.stdout.reconfigure(encoding="utf-8")
+if mode == "ozet": print(text(m))
+elif mode == "ayrinti":
+    print(text(m))
+    for p in d["paketler"]:
+        if p is not m: print("%s: %s" % (p["tip"], text(p)))
+    print("Okunma: " + d["zaman"])
+elif mode == "az": sys.exit(0 if m["kalan_mb"] / 1024 < float(sys.argv[3]) else 1)
+' "$@"
+}
+
+# Kotayı yalnızca OKUR: açık portal oturumunun çerezini kullanır, giriş yapmaz,
+# oturum kapatmaz. Bağlantıyı etkilemez.
+quota_update() {
+    local page rc
+    [[ -r "$COOKIES" ]] || return 3
+    page=$(curl -s --proto "$PROTO" --max-time 20 -b "$COOKIES" "$GSB_PORTAL/") || return 2
+    quota_py kaydet "$QUOTA_FILE" <<<"$page"; rc=$?
+    (( rc == 0 )) && log "GSB kota: $(quota_py ozet "$QUOTA_FILE")"
+    return "$rc"
+}
+
+# Ana döngü için: sırası geldiyse oku, azaldıysa bir kez uyar
+quota_tick() {
+    (( $(now) - QUOTA_LAST >= QUOTA_EVERY )) || return 0
+    QUOTA_LAST=$(now)
+    quota_update || return 0
+    [[ "$LOW_QUOTA_GB" == 0 ]] && return 0
+    if quota_py az "$QUOTA_FILE" "$LOW_QUOTA_GB"; then
+        (( QUOTA_WARNED )) || notify "GSB kotan azaldı: $(quota_py ozet "$QUOTA_FILE")"
+        QUOTA_WARNED=1
+    else
+        QUOTA_WARNED=0   # kota yenilendiyse tekrar uyarabilsin
+    fi
+}
+
+# "kota" komutu ve masaüstü simgesi
+quota_show() {
+    local note="" text
+    if [[ "$(current_ssid)" != GSBWIFI ]]; then note="GSBWIFI'de değilsin, son kayıt gösteriliyor."
+    elif ! quota_update; then note="Şu an okunamadı, son kayıt gösteriliyor."; fi
+    if ! text=$(quota_py ayrinti "$QUOTA_FILE"); then
+        note=""; text="Kota henüz okunmadı. Yurtta Oto WiFi portala giriş yapınca okunur."
+    fi
+    [[ -n "$note" ]] && text+=$'\n'"$note"
+    echo "$text"
+    notify-send -a "Oto WiFi" "GSB kota" "$text" 2>/dev/null
+    return 0
+}
+
 # ---------------------------------------------------------------- CU (okul, Sophos)
 CU_LAST_LIVE=0
 CU_LIVE_ON=1                                 # portal live_off derse kapatılır
@@ -217,6 +342,8 @@ cu_live() {
 
 # ---------------------------------------------------------------- ana döngü
 main() {
+    if [[ "$1" == "kota" ]]; then quota_show; exit 0; fi
+
     if [[ "$1" == "stop" ]]; then
         local pids p
         pids=$(pgrep -f "bash .*oto-wifi\.sh run")
@@ -266,6 +393,7 @@ main() {
         if online; then
             [[ $was_online == 0 ]] && notify "${TITLE[$p]}: İnternete bağlı ✓"
             was_online=1
+            [[ "$p" == gsb ]] && quota_tick
             if [[ "$p" == cu ]] && (( CU_LIVE_ON )) && (( $(now) - CU_LAST_LIVE >= CU_LIVE_EVERY )); then
                 cu_live; rc=$?
                 if (( rc == 1 )); then log "CU: portal yeniden giriş istedi"; cu_login; fi
@@ -280,7 +408,7 @@ main() {
                 handle_max_devices
             fi
             sleep 3
-            if online; then notify "${TITLE[$p]}: Portal girişi yapıldı ✓"; was_online=1; fi
+            if online; then notify "${TITLE[$p]}: Portal girişi yapıldı ✓"; was_online=1; QUOTA_LAST=0; fi
         fi
 
         sleep "$INTERVAL"

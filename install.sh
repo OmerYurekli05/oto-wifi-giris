@@ -31,8 +31,8 @@ migrate_old() {
 if [[ "$1" == "--kaldir" ]]; then
     stop_running 'oto-wifi\.sh'
     rm -f "$BIN" "$APPS"/oto-wifi*.desktop "$DESKTOP"/oto-wifi*.desktop
-    rm -rf "$CONF_DIR"
-    echo "Kaldırıldı (giriş bilgileri de silindi)."
+    rm -rf "$CONF_DIR" "${XDG_STATE_HOME:-$HOME/.local/state}/oto-wifi"
+    echo "Kaldırıldı (giriş bilgileri ve kota kaydı da silindi)."
     exit 0
 fi
 
@@ -77,5 +77,6 @@ EOF
 }
 make_entry oto-wifi      "Oto WiFi Bağlan" "$BIN"      network-wireless
 make_entry oto-wifi-stop "Oto WiFi Durdur" "$BIN stop" network-wireless-disconnected
+[[ -f "$CONF_DIR/gsb" ]] && make_entry oto-wifi-kota "GSB Kota" "$BIN kota" utilities-system-monitor
 
 echo "Kuruldu. Masaüstündeki ya da uygulama menüsündeki 'Oto WiFi Bağlan' ile başlat."
